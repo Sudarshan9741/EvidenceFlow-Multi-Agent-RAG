@@ -58,7 +58,7 @@ def _percentile(values: list[float], percentile: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
-    idx = max(0, min(len(ordered) - 1, int(round(percentile * (len(ordered) - 1)))))
+    idx = max(0, min(len(ordered) - 1, round(percentile * (len(ordered) - 1))))
     return ordered[idx]
 
 

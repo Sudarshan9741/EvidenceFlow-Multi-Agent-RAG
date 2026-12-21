@@ -251,7 +251,7 @@ def _retrieval_evidence(
         if len(items) == 2 and _BM25_RE.search(methods):
             items = [
                 "Dense vector retrieval"
-                if re.fullmatch(r"dense(?:\s+vector)?\s+retrieval", item, re.I)
+                if re.fullmatch(r"dense(?:\s+vector)?\s+retrieval", item, re.IGNORECASE)
                 else "BM25 keyword retrieval"
                 if _BM25_RE.fullmatch(item)
                 else item

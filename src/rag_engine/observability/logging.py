@@ -11,7 +11,7 @@ import json
 import logging
 import sys
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 
 class JsonFormatter(logging.Formatter):
@@ -21,7 +21,7 @@ class JsonFormatter(logging.Formatter):
     lands as top-level keys. ``exc_info`` is rendered into ``exception``.
     """
 
-    _RESERVED = {
+    _RESERVED: ClassVar[set[str]] = {
         "args",
         "asctime",
         "created",

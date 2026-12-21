@@ -46,6 +46,7 @@ def test_eval_ci_passes_with_default_baseline() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "eval_ci.py")],
         capture_output=True,
+        check=False,
         text=True,
         cwd=str(REPO_ROOT),
         env={
@@ -63,6 +64,7 @@ def test_eval_ci_fails_when_grounding_baseline_is_unachievable() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "eval_ci.py")],
         capture_output=True,
+        check=False,
         text=True,
         cwd=str(REPO_ROOT),
         env={
@@ -80,6 +82,7 @@ def test_eval_ci_fails_when_status_match_baseline_is_unachievable() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "eval_ci.py")],
         capture_output=True,
+        check=False,
         text=True,
         cwd=str(REPO_ROOT),
         env={

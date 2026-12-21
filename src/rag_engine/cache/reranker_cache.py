@@ -20,7 +20,7 @@ _logger = get_logger("rag_engine.cache.cross_encoder")
 
 def _key(model: str, question: str, passage: str) -> str:
     return hashlib.sha256(
-        f"{model}\0{question}\0{passage}".encode("utf-8")
+        f"{model}\0{question}\0{passage}".encode()
     ).hexdigest()
 
 

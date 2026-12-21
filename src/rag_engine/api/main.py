@@ -8,7 +8,7 @@ from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
@@ -420,6 +420,7 @@ async def eval_stream(
 
     all_cases = load_cases(cases_path)
     cases = all_cases if request.limit is None else all_cases[: request.limit]
+    trace_id = uuid.uuid4().hex
 
     async def gen():
         yield _sse(
@@ -435,13 +436,25 @@ async def eval_stream(
         for index, case in enumerate(cases):
             try:
                 result = await _run_one_case(case, graph)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 # Surface the failure but keep going — one bad case shouldn't
                 # tank the whole run. The aggregate will reflect only the
                 # cases that successfully produced a result.
+                log_event(
+                    _logger,
+                    "api.eval.stream_case_error",
+                    trace_id=trace_id,
+                    case_id=case.id,
+                    error=str(exc),
+                    level=logging.ERROR,
+                )
                 yield _sse(
                     "error",
-                    {"index": index, "case_id": case.id, "detail": str(exc)},
+                    {
+                        "index": index,
+                        "case_id": case.id,
+                        "detail": "Evaluation case failed",
+                    },
                 )
                 continue
             results.append(result)
@@ -737,13 +750,13 @@ async def query_stream(
                         if isinstance(chunk, dict) and ANSWER_TOKEN_CHANNEL in chunk:
                             yield _sse("token", {"delta": chunk[ANSWER_TOKEN_CHANNEL]})
                     elif mode == "updates":
-                        for _node, diff in (chunk or {}).items():
+                        for diff in (chunk or {}).values():
                             trace = (diff or {}).get("pipeline_trace") or []
                             if trace:
                                 yield _sse("trace", trace[-1])
                     elif mode == "values":
                         final_state = chunk
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 log_event(
                     _logger,
                     "api.query.stream_error",
@@ -751,7 +764,7 @@ async def query_stream(
                     error=str(exc),
                     level=logging.ERROR,
                 )
-                yield _sse("error", {"detail": str(exc)})
+                yield _sse("error", {"detail": "Query processing failed"})
                 return
 
             if final_state is None:
@@ -839,8 +852,8 @@ _ALLOWED_UPLOAD_SUFFIXES = {".pdf", ".csv", ".json", ".txt", ".md", ".rst"}
 
 @app.post("/ingest/upload")
 async def ingest_upload(
-    files: list[UploadFile] = File(...),
-    _identity: str = Depends(require_api_key),
+    files: Annotated[list[UploadFile], File(...)],
+    _identity: Annotated[str, Depends(require_api_key)],
 ) -> dict[str, Any]:
     trace_id = uuid.uuid4().hex
     if not files:
