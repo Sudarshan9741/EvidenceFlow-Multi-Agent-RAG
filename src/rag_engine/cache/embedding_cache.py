@@ -21,7 +21,7 @@ _logger = get_logger("rag_engine.cache.embeddings")
 
 
 def _key(model: str, text: str) -> str:
-    digest = hashlib.sha256(f"{model}\0{text}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{model}\0{text}".encode()).hexdigest()
     return digest
 
 
