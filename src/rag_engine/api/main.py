@@ -420,6 +420,7 @@ async def eval_stream(
 
     all_cases = load_cases(cases_path)
     cases = all_cases if request.limit is None else all_cases[: request.limit]
+    trace_id = uuid.uuid4().hex
 
     async def gen():
         yield _sse(
@@ -439,9 +440,21 @@ async def eval_stream(
                 # Surface the failure but keep going — one bad case shouldn't
                 # tank the whole run. The aggregate will reflect only the
                 # cases that successfully produced a result.
+                log_event(
+                    _logger,
+                    "api.eval.stream_case_error",
+                    trace_id=trace_id,
+                    case_id=case.id,
+                    error=str(exc),
+                    level=logging.ERROR,
+                )
                 yield _sse(
                     "error",
-                    {"index": index, "case_id": case.id, "detail": str(exc)},
+                    {
+                        "index": index,
+                        "case_id": case.id,
+                        "detail": "Evaluation case failed",
+                    },
                 )
                 continue
             results.append(result)
@@ -751,7 +764,7 @@ async def query_stream(
                     error=str(exc),
                     level=logging.ERROR,
                 )
-                yield _sse("error", {"detail": str(exc)})
+                yield _sse("error", {"detail": "Query processing failed"})
                 return
 
             if final_state is None:
