@@ -1,12 +1,27 @@
+import re
 from typing import Any
 
+from langchain_core.exceptions import OutputParserException
 from langchain_core.documents import Document
 from langgraph.graph import END, StateGraph
+from pydantic import ValidationError
 
+from rag_engine.agents.answer_validation import (
+    QuestionIntent,
+    classify_question,
+    extract_supported_answer,
+)
 from rag_engine.agents.state import AgentState
 from rag_engine.config.settings import Settings
-from rag_engine.evaluation.claim_grounding import verify_claims_with_settings
+from rag_engine.evaluation.claim_grounding import (
+    attach_supported_citations,
+    parse_citations,
+    split_into_sentences,
+    verify_claims_with_settings,
+)
 from rag_engine.evaluation.hallucination import verify_answer_confidence
+from rag_engine.ingestion.dedup import chunk_hash
+from rag_engine.ingestion.identifiers import stable_chunk_ref, stable_document_id
 from rag_engine.observability.counters import counters
 from rag_engine.observability.logging import get_logger, log_event, now_ms
 from rag_engine.retrieval.query_rewriter import rewrite_query
@@ -90,6 +105,13 @@ def route_after_critique(state: AgentState, settings: Settings) -> str:
     claim_rate = state.get("grounded_claim_rate", 1.0)
     iteration = state.get("iteration", 0)
 
+    answer_validation = state.get("answer_validation") or {}
+    if state.get("generation_error") or (
+        answer_validation.get("required")
+        and not answer_validation.get("valid")
+    ):
+        return "fallback"
+
     overall_ok = score >= settings.grounding_threshold
     claims_ok = (
         not settings.enforce_per_claim_citations
@@ -119,6 +141,27 @@ def build_graph(settings: Settings):
         reranked = apply_reranker(state["question"], documents, settings)
         duration = now_ms() - started
         counters().observe("graph.retrieve.latency_ms", duration)
+        retrieval_metadata = []
+        for document in reranked:
+            metadata = document.metadata
+            source = str(metadata.get("source", "unknown"))
+            retrieval_metadata.append(
+                {
+                    "document_id": metadata.get("document_id")
+                    or stable_document_id(source),
+                    "chunk_ref": metadata.get("chunk_ref"),
+                    "source_id": stable_document_id(source),
+                    "source_type": source.rsplit(".", 1)[-1].lower()
+                    if "." in source
+                    else "",
+                    "page": _citation_page(metadata),
+                    "chunk_id": metadata.get("chunk_id"),
+                    "dense_score": metadata.get("score"),
+                    "rrf_score": metadata.get("rrf_score"),
+                    "rerank_score": metadata.get("rerank_score"),
+                    "final_score": metadata.get("final_score"),
+                }
+            )
         log_event(
             _logger,
             "graph.retrieve",
@@ -128,6 +171,7 @@ def build_graph(settings: Settings):
             n_reranked=len(reranked),
             retrieval_mode=settings.retrieval_mode,
             reranker_mode=settings.reranker_mode,
+            retrieved_documents=retrieval_metadata,
         )
         return {
             **state,
@@ -145,43 +189,198 @@ def build_graph(settings: Settings):
         trace_id = state.get("trace_id", "-")
         started = now_ms()
         effective = _effective_settings(state, settings)
-        sorted_documents = sorted(
-            state["documents"],
-            key=lambda doc: doc.metadata.get("score", 0),
-            reverse=True,
-        )
-        context = _format_context(sorted_documents, settings)
-        llm = router.for_question(state["question"], context)
-        prompt = _answer_prompt(state["question"], context)
+        intent = classify_question(state["question"])
+        answer_validation = None
 
-        if effective.structured_answers:
-            answer_text = _generate_structured(llm, prompt)
+        if intent is not QuestionIntent.GENERAL:
+            extracted = extract_supported_answer(
+                state["question"], state.get("documents", [])
+            )
+            if extracted is None or not extracted.validation.valid:
+                duration = now_ms() - started
+                validation_details = {
+                    "required": True,
+                    "valid": False,
+                    "intent": intent.value,
+                    "reason": (
+                        "no_matching_evidence"
+                        if extracted is None
+                        else "extracted_items_failed_validation"
+                    ),
+                }
+                warnings = list(state.get("warnings", []))
+                if "answer_validation_failed" not in warnings:
+                    warnings.append("answer_validation_failed")
+                log_event(
+                    _logger,
+                    "graph.answer.validation.failed",
+                    trace_id=trace_id,
+                    intent=intent.value,
+                    reason=validation_details["reason"],
+                )
+                return {
+                    **state,
+                    "answer": "",
+                    "citations": [],
+                    "documents": [],
+                    "answer_intent": intent.value,
+                    "answer_validation": validation_details,
+                    "generation_error": "answer_validation_failed",
+                    "warnings": warnings,
+                    "pipeline_trace": _append_trace(
+                        state,
+                        "answer",
+                        duration,
+                        intent=intent.value,
+                        validation="failed",
+                    ),
+                }
+
+            context, context_documents = _format_context(
+                extracted.documents, settings
+            )
+            if len(context_documents) != len(extracted.documents):
+                extracted = extract_supported_answer(
+                    state["question"], context_documents
+                )
+                if extracted is None or not extracted.validation.valid:
+                    duration = now_ms() - started
+                    return {
+                        **state,
+                        "answer": "",
+                        "citations": [],
+                        "documents": [],
+                        "answer_intent": intent.value,
+                        "answer_validation": {
+                            "required": True,
+                            "valid": False,
+                            "intent": intent.value,
+                            "reason": "evidence_excluded_by_context_limit",
+                        },
+                        "generation_error": "answer_validation_failed",
+                        "warnings": [
+                            *state.get("warnings", []),
+                            "answer_validation_failed",
+                        ],
+                        "pipeline_trace": _append_trace(
+                            state,
+                            "answer",
+                            duration,
+                            intent=intent.value,
+                            validation="failed",
+                        ),
+                    }
+                context, context_documents = _format_context(
+                    extracted.documents, settings
+                )
+
+            answer_text = extracted.text
+            answer_validation = {
+                "required": True,
+                "intent": intent.value,
+                "method": "evidence_extraction",
+                **extracted.validation.to_dict(),
+            }
+            model_name = "evidence-extraction"
+            _stream_writer()({ANSWER_TOKEN_CHANNEL: answer_text})
         else:
-            answer_text = _generate_streaming(llm, prompt)
+            context, context_documents = _format_context(
+                state.get("documents", []), settings
+            )
+            if effective.structured_answers:
+                llm = router.for_structured()
+            else:
+                llm = router.for_question(state["question"], context)
 
-        citations = [_citation(doc, index) for index, doc in enumerate(sorted_documents, start=1)]
+            prompt = _answer_prompt(state["question"], context)
+            if effective.structured_answers:
+                try:
+                    answer_text = _generate_structured(llm, prompt)
+                except (OutputParserException, ValidationError) as exc:
+                    duration = now_ms() - started
+                    counters().increment("graph.answer.structured_output.invalid")
+                    log_event(
+                        _logger,
+                        "graph.answer.structured_output.invalid",
+                        trace_id=trace_id,
+                        error_type=type(exc).__name__,
+                    )
+                    warnings = list(state.get("warnings", []))
+                    if "structured_output_invalid" not in warnings:
+                        warnings.append("structured_output_invalid")
+                    return {
+                        **state,
+                        "answer": "",
+                        "citations": [],
+                        "generation_error": "structured_output_invalid",
+                        "warnings": warnings,
+                        "pipeline_trace": _append_trace(
+                            state,
+                            "answer",
+                            duration,
+                            error="structured_output_invalid",
+                        ),
+                    }
+            else:
+                answer_text = _generate_streaming(llm, prompt)
+            model_name = getattr(llm, "model", "unknown")
+
+        answer_text = attach_supported_citations(
+            answer_text,
+            context_documents,
+            effective.claim_support_threshold,
+        )
+        citations = [
+            _citation(doc, index, answer_text)
+            for index, doc in enumerate(context_documents, start=1)
+        ]
+
         duration = now_ms() - started
         counters().observe("graph.answer.latency_ms", duration)
+        cited_claims = sum(
+            bool(parse_citations(sentence))
+            for sentence in split_into_sentences(answer_text)
+        )
+
         log_event(
             _logger,
             "graph.answer",
             trace_id=trace_id,
             duration_ms=round(duration, 2),
-            model=getattr(llm, "model", "unknown"),
+            model=model_name,
             answer_chars=len(answer_text),
+            n_context_chunks=len(context_documents),
+            n_cited_claims=cited_claims,
+            answer_intent=intent.value,
+            validation=(
+                answer_validation.get("valid")
+                if answer_validation is not None
+                else None
+            ),
         )
+
         return {
             **state,
+            "documents": context_documents,
             "answer": answer_text,
             "citations": citations,
+            "answer_intent": intent.value,
+            "answer_validation": answer_validation,
             "pipeline_trace": _append_trace(
                 state,
                 "answer",
                 duration,
-                model=getattr(llm, "model", "unknown"),
+                model=model_name,
                 answer_chars=len(answer_text),
+                intent=intent.value,
+                validation=(
+                    "passed"
+                    if answer_validation is not None
+                    else "not_applicable"
+                ),
             ),
         }
+
 
     def critique(state: AgentState) -> AgentState:
         trace_id = state.get("trace_id", "-")
@@ -196,6 +395,12 @@ def build_graph(settings: Settings):
             state["documents"],
             effective,
         )
+        answer_validation = state.get("answer_validation") or {}
+        if (
+            answer_validation.get("required")
+            and not answer_validation.get("valid")
+        ):
+            warnings.append("answer_validation_failed")
         claim_rate = report.grounded_claim_rate
         if (
             settings.enforce_per_claim_citations
@@ -271,7 +476,9 @@ def build_graph(settings: Settings):
 
     def fallback(state: AgentState) -> AgentState:
         trace_id = state.get("trace_id", "-")
-        if not state.get("documents"):
+        if state.get("generation_error"):
+            reason = state["generation_error"]
+        elif not state.get("documents"):
             reason = "no_retrieved_context"
         elif (
             settings.enforce_per_claim_citations
@@ -338,18 +545,34 @@ def build_graph(settings: Settings):
     return workflow.compile()
 
 
-def _format_context(documents: list[Document], settings: Settings) -> str:
+def _format_context(
+    documents: list[Document], settings: Settings
+) -> tuple[str, list[Document]]:
     parts: list[str] = []
+    included: list[Document] = []
     used_tokens = 0
     for index, doc in enumerate(documents, start=1):
-        source = doc.metadata.get("source", "unknown")
-        chunk = f"[{index}] source={source}\n{doc.page_content}\n"
+        metadata = doc.metadata
+        source = metadata.get("source", "unknown")
+        document_id = metadata.get("document_id") or stable_document_id(str(source))
+        content_hash = metadata.get("content_hash") or chunk_hash(doc.page_content)
+        chunk_ref = metadata.get("chunk_ref") or stable_chunk_ref(
+            str(document_id), str(content_hash)
+        )
+        page = _citation_page(metadata)
+        chunk = (
+            f"[{index}] Source: {source}\n"
+            f"Page: {page if page is not None else 'not provided'}\n"
+            f"Chunk ID: {chunk_ref}\n"
+            f"Content: {doc.page_content}\n"
+        )
         chunk_tokens = count_tokens(chunk, encoding_name=settings.token_encoding)
         if used_tokens + chunk_tokens > settings.max_context_tokens:
             break
         parts.append(chunk)
+        included.append(doc)
         used_tokens += chunk_tokens
-    return "\n".join(parts)
+    return "\n".join(parts), included
 
 
 def _generate_streaming(llm, prompt: str) -> str:
@@ -377,7 +600,11 @@ def _generate_structured(llm, prompt: str) -> str:
         render_structured_answer,
     )
 
-    structured_llm = llm.with_structured_output(StructuredAnswer)
+    # Ollama 0.3.x accepts JSON mode's string format, not a JSON Schema object.
+    structured_llm = llm.with_structured_output(
+        StructuredAnswer,
+        method="json_mode",
+    )
     result = structured_llm.invoke(prompt)
     if not isinstance(result, StructuredAnswer):
         # ``with_structured_output`` may return a dict for some backends;
@@ -401,7 +628,19 @@ def _answer_prompt(question: str, context: str) -> str:
         "7. Every factual sentence must include supporting citation markers.\n"
         "8. If the answer is not supported by context, say that "
         "there is insufficient evidence.\n"
-        "9. Keep the answer short and precise.\n\n"
+        "9. If a context passage directly answers the question, answer from "
+        "that passage; do not claim information is missing just because other "
+        "details are absent.\n"
+        "10. For a count question, return exactly the requested number of "
+        "items and omit adjacent pipeline stages. Dense vector retrieval and "
+        "BM25 are retrievers; Reciprocal Rank Fusion combines rankings, and a "
+        "cross-encoder reranks candidates. If asked for retrieval methods, "
+        "name only the retrievers. For a labeled stack/list, include every "
+        "listed item, not a subset.\n"
+        "11. For a named project's technology stack, use the full list beside "
+        "that project's heading. Do not infer that a project uses a tool merely "
+        "because a generic passage mentions it.\n"
+        "12. Keep the answer short and precise.\n\n"
         f"Question:\n{question}\n\n"
         f"Context:\n{context}\n\n"
         "Answer:"
@@ -409,17 +648,87 @@ def _answer_prompt(question: str, context: str) -> str:
 
 
 
-def _citation(document: Document, index: int) -> dict[str, object]:
+def _citation(
+    document: Document,
+    index: int,
+    answer_text: str | None = None,
+) -> dict[str, object]:
     # Truncated content lets the UI render a hover preview without making the
     # response payload unbounded. Keep this small; the full chunk lives in
     # Qdrant if a caller really needs it.
     snippet = document.page_content.strip().replace("\n", " ")
     if len(snippet) > 240:
-        snippet = snippet[:237] + "…"
+        snippet = _citation_snippet(snippet, answer_text or "")
+    metadata = document.metadata
+    source = str(metadata.get("source", "unknown"))
+    document_id = metadata.get("document_id") or stable_document_id(source)
+    content_hash = metadata.get("content_hash") or chunk_hash(document.page_content)
+    chunk_ref = metadata.get("chunk_ref") or stable_chunk_ref(
+        str(document_id), str(content_hash)
+    )
+    score = next(
+        (
+            metadata.get(key)
+            for key in ("final_score", "score", "rrf_score", "rerank_score")
+            if metadata.get(key) is not None
+        ),
+        None,
+    )
     return {
         "id": index,
-        "source": document.metadata.get("source", "unknown"),
-        "page": document.metadata.get("page"),
-        "score": document.metadata.get("score"),
+        "document_id": document_id,
+        "chunk_id": metadata.get("chunk_id"),
+        "chunk_ref": chunk_ref,
+        "source": source,
+        "page": _citation_page(metadata),
+        "score": score,
         "content": snippet,
     }
+
+
+def _citation_snippet(text: str, answer_text: str) -> str:
+    limit = 237
+    terms = {
+        term.casefold()
+        for term in re.findall(r"\b[A-Za-z][A-Za-z0-9+#.-]{2,}\b", answer_text)
+        if term.casefold()
+        not in {"the", "and", "for", "with", "from", "uses", "used", "stack"}
+    }
+    candidates = {0}
+    for match in re.finditer(r"\b[A-Za-z][A-Za-z0-9+#.-]{2,}\b", text):
+        if match.group(0).casefold() in terms:
+            candidates.add(match.start())
+
+    start = max(
+        candidates,
+        key=lambda candidate: (
+            sum(
+                bool(
+                    re.search(
+                        rf"(?<!\w){re.escape(term)}(?!\w)",
+                        text[candidate : candidate + limit],
+                        re.IGNORECASE,
+                    )
+                )
+                for term in terms
+            ),
+            -candidate,
+        ),
+    )
+    end = min(start + limit, len(text))
+    prefix = "…" if start else ""
+    suffix = "…" if end < len(text) else ""
+    return f"{prefix}{text[start:end]}{suffix}"
+
+
+def _citation_page(metadata: dict[str, Any]) -> int | None:
+    page_label = metadata.get("page_label")
+    if page_label is not None:
+        try:
+            return int(page_label)
+        except (TypeError, ValueError):
+            pass
+    page = metadata.get("page")
+    if isinstance(page, int) and not isinstance(page, bool):
+        return page + 1
+    return None

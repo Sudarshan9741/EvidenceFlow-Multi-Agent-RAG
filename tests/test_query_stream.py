@@ -68,6 +68,12 @@ def _final_state(answer: str = "Hello world.") -> dict:
         "claim_grounding": [
             {"sentence": answer, "cited_indices": [1], "valid_indices": [1], "support_score": 0.9, "is_grounded": True}
         ],
+        "answer_validation": {
+            "required": True,
+            "valid": True,
+            "intent": "technology_stack",
+            "method": "evidence_extraction",
+        },
         "pipeline_trace": [
             {"node": "retrieve", "duration_ms": 1.0, "iteration": 0},
             {"node": "answer", "duration_ms": 2.0, "iteration": 0},
@@ -110,6 +116,7 @@ def test_stream_emits_trace_tokens_and_done(client, monkeypatch):
     done = next(d for k, d in parsed if k == "done")
     assert done["status"] == "ok"
     assert done["answer"] == "Hello world."
+    assert done["answer_validation"]["valid"] is True
     assert done["cached"] is False
     assert done["trace_id"]
 

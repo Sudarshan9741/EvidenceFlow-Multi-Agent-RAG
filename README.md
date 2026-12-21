@@ -1,6 +1,8 @@
-# RAG Multi-Agent Intelligence Engine
+# EvidenceFlow - Enterprise Multi-Agent Document Intelligence Platform
 
-A production-shaped Retrieval Augmented Generation project using LangChain, LangGraph, Qdrant and local/open-source model providers. This scaffold intentionally excludes Claude and OpenAI dependencies.
+EvidenceFlow is a local-first, citation-grounded document intelligence platform built with FastAPI, LangChain, LangGraph, Qdrant, and Ollama. It combines hybrid retrieval, reranking, claim-level grounding, and a Next.js dashboard without requiring paid OpenAI or Claude services.
+
+> **Latest update (2026-12-22):** This version improves stable citation references, hybrid retrieval and answer validation; preserves the LangGraph critique and insufficient-evidence paths; and adds focused regression coverage. See **Latest Engineering Improvements** below.
 
 ## What This Builds
 
@@ -13,6 +15,8 @@ A production-shaped Retrieval Augmented Generation project using LangChain, Lang
 - Source confidence scoring (freshness + glob-keyed trust weights + dense/BM25 agreement) multiplied into the reranker score so trusted sources rise in ranking.
 - Content-hash deduplication at ingest, so the same chunk appearing in multiple files isn't indexed or BM25-corpused twice.
 - Per-claim citation grounding: every sentence in an answer is verified against the chunks it cites and the run is rejected when too many sentences are unsupported.
+- Intent-aware answer validation for project stack, retrieval methods, architecture, programming languages, and machine-learning model questions.
+- Stable document and chunk references that survive retrieval, reranking, graph transitions, and citation rendering.
 - SQLite-backed caching for embeddings, cross-encoder scoring and final answers; JSON-structured logging with per-query trace IDs and a `/metrics` endpoint.
 - CI eval gate covering a happy-path dataset and an adversarial dataset, with a fixture-replay mode so real engine behavior can be checked offline.
 - Model routing and token budgeting across local models served by Ollama.
@@ -20,15 +24,52 @@ A production-shaped Retrieval Augmented Generation project using LangChain, Lang
 - Docker Compose for local infrastructure and CI-ready Docker build.
 - Optional LangSmith tracing for latency, token and workflow inspection.
 
+## Latest Engineering Improvements
+
+- **Citation grounding:** Claims retain explicit citation markers and are checked against the cited retrieved chunks. The response includes claim-level support details and source/page information for the UI.
+- **Stable chunk references:** Ingestion assigns stable document IDs, content hashes, and chunk references. These identifiers and source metadata are preserved through Qdrant storage, retrieval, reranking, and API responses.
+- **Hybrid retrieval:** Dense vector and BM25 keyword results are fused with Reciprocal Rank Fusion and can be reranked by a cross-encoder. BM25 indexing retains existing corpus entries across incremental ingests, and fusion prefers stable chunk identity.
+- **LangGraph workflow fixes:** State updates preserve answer-validation and citation data. The critique stage remains in the workflow; invalid extracted answers route to the existing fallback instead of passing based on lexical overlap alone.
+- **Answer validation:** Recognized project questions use evidence-derived extraction and validate requested items, missing or extra items, evidence support, and distinctions between retrieval methods and later processing stages. Irrelevant documents are not used when a matching project passage is available.
+- **Regression tests:** Focused coverage exercises ingestion metadata, Qdrant metadata round-trips, BM25/hybrid retrieval, reranking, citation association, claim grounding, streaming responses, answer validation, and insufficient-evidence routing.
+
+The answer-validation result is exposed as `answer_validation` in query responses. Lexical grounding remains a support signal; it is not a substitute for validating the answer against the requested evidence and item set.
+
+## Architecture
+
+```text
+Documents
+  -> format loaders and metadata normalization
+  -> semantic chunking, stable IDs, and deduplication
+  -> embeddings -> Qdrant
+  -> BM25 corpus
+
+Question
+  -> dense + BM25 retrieval
+  -> Reciprocal Rank Fusion
+  -> optional cross-encoder reranking
+  -> intent and source-specific evidence selection
+  -> LangGraph answer/extraction
+  -> citations + claim grounding + answer validation
+  -> critique
+       -> finalize when supported
+       -> rewrite/retrieve within the retry limit
+       -> insufficient-evidence fallback when unsupported
+  -> FastAPI response / Next.js dashboard
+```
+
+The ingestion API and query workflow are served by FastAPI. Qdrant stores vectors, Ollama serves local chat models, SQLite backs local caches, and the Next.js dashboard presents answers, citations, grounding, metrics, and ingestion/evaluation views.
+
 ## Stack
 
 - Python 3.11+
+- FastAPI and Pydantic
 - LangChain and LangGraph
 - Qdrant vector database
-- Sentence Transformers embeddings
+- Sentence Transformers embeddings, BM25 (`rank-bm25`), and cross-encoder reranking
 - Ollama local LLM runtime
-- FastAPI
-- Next.js and React for the optional local dashboard
+- SQLite caching
+- Next.js 15, React 19, and TypeScript dashboard
 - Docker and Docker Compose
 - Pytest
 
@@ -60,64 +101,56 @@ A production-shaped Retrieval Augmented Generation project using LangChain, Lang
 
 ## Quick Start
 
-### Option A: Docker Compose (recommended)
+### Option A: Docker Compose (recommended; commands below use PowerShell)
 
 1. Create an environment file:
 
-```bash
-cp .env.example .env
+```powershell
+Copy-Item .env.example .env
 ```
 
 2. Start the full stack (API, Qdrant, Ollama):
 
-```bash
+```powershell
 docker compose up -d
 ```
 
-The API container starts immediately; the Qdrant collection is created
-on first ingest and the LLM connection is established lazily on the
-first `/query` call.
+The API container builds on first use if its image is not present. The Qdrant collection is created on first ingest, and the Ollama connection is established lazily on the first query.
 
-3. Pull local models into the Ollama container:
+3. Configure `CHAT_MODEL_FAST`, `CHAT_MODEL_REASONING`, and `CHAT_MODEL_STRUCTURED` in `.env` for models that fit your machine, then pull the model(s) you intend to use:
 
-```bash
-docker compose exec ollama ollama pull llama3.1:8b
+```powershell
 docker compose exec ollama ollama pull mistral:7b
 ```
 
-4. Drop documents in `data/raw/` (the directory is bind-mounted into the
-   API container), then trigger ingestion:
+This pulls the sample `CHAT_MODEL_FAST`. Replace the model name with the model configured in your `.env`. The example `.env` also lists 7B/8B models; those may not fit machines with limited RAM. Select models for your available memory rather than pulling every configured model. Ollama model weights are stored in a Docker volume, not in the repository.
 
-```bash
-curl -X POST http://localhost:8000/ingest \
-  -H "Content-Type: application/json" \
-  -d '{"source_path":"data/raw"}'
+4. Copy documents you are authorized to process into `data\raw\`. This folder is bind-mounted to the API container and ignored by Git. Trigger ingestion:
+
+```powershell
+Invoke-RestMethod -Uri http://localhost:8000/ingest `
+  -Method Post `
+  -ContentType 'application/json' `
+  -Body '{"source_path":"data/raw"}'
 ```
 
 5. Ask a question:
 
-```bash
-curl -X POST http://localhost:8000/query \
-  -H "Content-Type: application/json" \
-  -d '{"question":"What are the main themes in the ingested documents?"}'
+```powershell
+Invoke-RestMethod -Uri http://localhost:8000/query `
+  -Method Post `
+  -ContentType 'application/json' `
+  -Body '{"question":"What are the main themes in the ingested documents?"}'
 ```
 
-The response includes an `iteration` field showing how many feedback-loop
-retries the critic triggered (0 when the first answer met the grounding
-threshold) and a `status` field that is `"ok"` when the critic was
-satisfied or `"insufficient_evidence"` when the retry budget was exhausted
-without clearing the grounding threshold - in that case `answer` is a
-structured refusal rather than a fabricated response. The response also
-carries `grounded_claim_rate` and a `claim_grounding` array, one entry per
-sentence in the answer with its parsed citations and per-claim support
-score, so downstream UIs can highlight unsupported claims.
+The response includes the answer, citations, `answer_validation` when applicable, `claim_grounding`, `grounded_claim_rate`, `pipeline_trace`, and `status`. The status is `"insufficient_evidence"` when the workflow cannot support an answer; unsupported information is not filled in with fabricated citations.
 
 6. Start the optional dashboard:
 
-```bash
-cd web
-cp .env.local.example .env.local
-npm install
+```powershell
+Set-Location web
+Copy-Item .env.local.example .env.local
+npm ci
 npm run dev
 ```
 
@@ -127,7 +160,7 @@ citations, per-claim grounding, pipeline trace and runtime counters.
 
 7. Evaluate the engine against a JSONL of cases:
 
-```bash
+```powershell
 rag-eval --cases data/eval/seed_cases.jsonl --format markdown
 ```
 
@@ -145,20 +178,24 @@ the feedback-loop semantics.
 
 1. Start infrastructure only:
 
-```bash
+```powershell
 docker compose up -d qdrant ollama
-docker compose exec ollama ollama pull llama3.1:8b
-docker compose exec ollama ollama pull mistral:7b
 ```
 
-2. Install the package and run the API on the host:
+2. Create and activate a Python 3.11+ environment, install the project, and run the API:
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
 rag-ingest --source data/raw
 uvicorn rag_engine.api.main:app --reload
+```
+
+Run the focused and full test suites with:
+
+```powershell
+python -m pytest
 ```
 
 ## Deployment Notes

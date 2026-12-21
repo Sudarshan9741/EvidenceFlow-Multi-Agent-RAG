@@ -26,7 +26,20 @@ from langchain_core.documents import Document
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 _CITATION_RE = re.compile(r"\[(\d+)\]")
-_TOKEN_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{3,}")
+_LIST_ITEM_RE = re.compile(
+    r"^\s*(?:[-*]\s+|\d+[.)]\s*|\d+\s+(?=\[\d+\]))"
+)
+_ABSENCE_CLAIM_RE = re.compile(
+    r"\b(?:insufficient evidence|not enough evidence|"
+    r"(?:(?:does|do|did)\s+not|doesn't|don't|didn't)\s*"
+    r"(?:mention|specify|state|provide)|"
+    r"not specified|cannot answer|can't answer|"
+    r"unable to answer|cannot provide|can't provide)\b",
+    re.IGNORECASE,
+)
+_TOKEN_RE = re.compile(r"\b(?:[a-zA-Z][a-zA-Z0-9_-]{3,}|\d+(?:\.\d+)?[a-zA-Z]?)\b")
+_ACRONYM_RE = re.compile(r"\b[A-Z]{2,3}\b")
+_NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?[a-zA-Z]?\b")
 _STOPWORDS = frozenset(
     {
         "the",
@@ -78,9 +91,40 @@ class ClaimReport:
 
 
 def split_into_sentences(answer: str) -> list[str]:
-    """Cheap sentence splitter. Strips empty fragments."""
-    parts = _SENTENCE_SPLIT_RE.split(answer.strip())
-    return [p.strip() for p in parts if p.strip()]
+    """Split prose and list items while ignoring structural list headings."""
+    segments: list[str] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        if current:
+            segments.append(" ".join(current))
+            current.clear()
+
+    for line in answer.strip().splitlines():
+        line = line.strip()
+        if not line:
+            flush()
+            continue
+        is_list_item = bool(_LIST_ITEM_RE.match(line))
+        if line.endswith(":") and not is_list_item:
+            flush()
+            continue
+        if is_list_item:
+            flush()
+        line = _LIST_ITEM_RE.sub("", line)
+        line = re.sub(r"^(?:\[\d+\]\s*)+\.?\s*", "", line)
+        if line:
+            current.append(line)
+
+    flush()
+    sentences: list[str] = []
+    for segment in segments:
+        sentences.extend(
+            part.strip()
+            for part in _SENTENCE_SPLIT_RE.split(segment)
+            if part.strip()
+        )
+    return sentences
 
 
 def parse_citations(sentence: str) -> tuple[int, ...]:
@@ -89,11 +133,13 @@ def parse_citations(sentence: str) -> tuple[int, ...]:
 
 
 def _content_terms(text: str) -> set[str]:
-    return {
+    terms = {
         token.lower()
         for token in _TOKEN_RE.findall(text)
         if token.lower() not in _STOPWORDS
     }
+    terms.update(match.group(0).lower() for match in _ACRONYM_RE.finditer(text))
+    return terms
 
 
 def _strip_citations(sentence: str) -> str:
@@ -111,6 +157,15 @@ def score_claim(
 
     claim_text = _strip_citations(sentence)
     claim_terms = _content_terms(claim_text)
+
+    if _ABSENCE_CLAIM_RE.search(claim_text):
+        return ClaimGrounding(
+            sentence=sentence,
+            cited_indices=cited,
+            valid_indices=valid_indices,
+            support_score=0.0,
+            is_grounded=False,
+        )
 
     if not valid_indices:
         return ClaimGrounding(
@@ -135,13 +190,52 @@ def score_claim(
     cited_text = " ".join(documents[i - 1].page_content.lower() for i in valid_indices)
     supported = sum(1 for term in claim_terms if term in cited_text)
     support = supported / len(claim_terms)
+    claim_numbers = set(_NUMBER_RE.findall(claim_text.lower()))
+    cited_numbers = set(_NUMBER_RE.findall(cited_text))
     return ClaimGrounding(
         sentence=sentence,
         cited_indices=cited,
         valid_indices=valid_indices,
         support_score=round(support, 3),
-        is_grounded=support >= support_threshold,
+        is_grounded=(
+            support >= support_threshold and claim_numbers.issubset(cited_numbers)
+        ),
     )
+
+
+def attach_supported_citations(
+    answer: str,
+    documents: list[Document],
+    support_threshold: float,
+) -> str:
+    """Attach the best retrieved-chunk citation only when overlap supports a claim."""
+    if not answer.strip() or not documents:
+        return answer
+
+    attributed: list[str] = []
+    for sentence in split_into_sentences(answer):
+        text = _strip_citations(sentence).strip()
+        if not _content_terms(text):
+            attributed.append(text)
+            continue
+
+        best_index = 0
+        best_score = -1.0
+        for index, document in enumerate(documents, start=1):
+            assessment = score_claim(f"{text} [1]", [document], support_threshold)
+            if assessment.is_grounded and assessment.support_score > best_score:
+                best_index = index
+                best_score = assessment.support_score
+
+        punctuation = re.search(r"([.!?]+)\s*$", text)
+        ending = punctuation.group(1) if punctuation else "."
+        body = text[: punctuation.start()].rstrip() if punctuation else text
+        if best_index:
+            attributed.append(f"{body} [{best_index}]{ending}")
+        else:
+            attributed.append(f"{body}{ending if punctuation else ''}")
+
+    return " ".join(attributed)
 
 
 def verify_claims(

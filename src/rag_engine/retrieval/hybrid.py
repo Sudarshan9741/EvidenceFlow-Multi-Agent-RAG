@@ -22,7 +22,10 @@ class DenseRetrieverLike(Protocol):
 
 
 def _doc_key(doc: Document) -> tuple[str, str]:
-    """A stable identity for fusion. Source + content hash avoids depending on a vector id."""
+    """Prefer stable chunk identity, with source/content as a legacy fallback."""
+    chunk_ref = doc.metadata.get("chunk_ref")
+    if chunk_ref:
+        return "chunk_ref", str(chunk_ref)
     return (
         str(doc.metadata.get("source", "")),
         doc.page_content[:120],

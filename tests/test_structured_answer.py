@@ -73,8 +73,8 @@ class _StubLLM:
         self._structured = _StubStructuredLLM(structured_result)
         self.with_structured_output_calls: list = []
 
-    def with_structured_output(self, schema):
-        self.with_structured_output_calls.append(schema)
+    def with_structured_output(self, schema, **kwargs):
+        self.with_structured_output_calls.append((schema, kwargs.get("method")))
         return self._structured
 
 
@@ -85,7 +85,7 @@ def test_generate_structured_invokes_with_structured_output() -> None:
     llm = _StubLLM(structured_result=expected)
     out = _generate_structured(llm, "the prompt")
     assert out == "Qdrant is fast [1]."
-    assert llm.with_structured_output_calls == [StructuredAnswer]
+    assert llm.with_structured_output_calls == [(StructuredAnswer, "json_mode")]
     assert llm._structured.invoke_calls == ["the prompt"]
 
 

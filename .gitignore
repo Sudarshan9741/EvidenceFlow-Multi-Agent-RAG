@@ -1,23 +1,62 @@
 .DS_Store
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 dist/
 build/
 *.egg-info/
 data/raw/*
 data/processed/*
+data/raw/**
+data/processed/**
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+data/uploads/
+uploads/
+web/public/uploads/
+
+# Local secrets and credentials
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+
+# Personal documents and uploaded files
+*.pdf
+*.doc
+*.docx
+*.rtf
+*.odt
+*resume*.*
+
+# Local databases, indexes, logs, and generated artifacts
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.pkl
+*.log
+logs/
 
 # Frontend (Next.js)
 web/node_modules/
 web/.next/
 web/out/
-web/.env*.local
+web/.env*
+!web/.env.local.example
 web/next-env.d.ts
 web/tsconfig.tsbuildinfo

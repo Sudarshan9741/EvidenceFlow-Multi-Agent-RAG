@@ -626,6 +626,7 @@ async def _run_query(
         "status": result.get("status") or "ok",
         "grounded_claim_rate": result.get("grounded_claim_rate", 1.0),
         "claim_grounding": result.get("claim_grounding", []),
+        "answer_validation": result.get("answer_validation"),
         "pipeline_trace": result.get("pipeline_trace", []),
         "total_duration_ms": round(duration, 2),
     }
@@ -769,6 +770,7 @@ async def query_stream(
                     "grounding_score": final_state.get("grounding_score", 0.0),
                     "grounded_claim_rate": final_state.get("grounded_claim_rate", 1.0),
                     "claim_grounding": final_state.get("claim_grounding", []),
+                    "answer_validation": final_state.get("answer_validation"),
                     "warnings": final_state.get("warnings", []),
                 },
             )
@@ -782,6 +784,7 @@ async def query_stream(
                 "status": status,
                 "grounded_claim_rate": final_state.get("grounded_claim_rate", 1.0),
                 "claim_grounding": final_state.get("claim_grounding", []),
+                "answer_validation": final_state.get("answer_validation"),
                 "pipeline_trace": final_state.get("pipeline_trace", []),
                 "total_duration_ms": round(duration, 2),
             }

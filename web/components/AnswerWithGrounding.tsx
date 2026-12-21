@@ -213,9 +213,17 @@ function CitationPopover({ citation }: { citation: Citation }) {
       style={{ animation: "fadeIn 80ms ease" }}
     >
       <span className="text-subtle font-mono text-[10px] uppercase tracking-widest">
-        [{citation.id}] · score {citation.score?.toFixed(3) ?? "n/a"}
+        [{citation.id}]
+        {citation.page !== null && citation.page !== undefined && ` · page ${citation.page}`}
+        {citation.score !== null && citation.score !== undefined &&
+          ` · score ${citation.score.toFixed(3)}`}
       </span>
       <span className="mt-1 block truncate font-mono text-[12px]">{citation.source}</span>
+      {(citation.chunk_ref || citation.chunk_id !== null && citation.chunk_id !== undefined) && (
+        <span className="text-subtle mt-1 block font-mono text-[10px]">
+          Chunk {citation.chunk_ref ?? citation.chunk_id}
+        </span>
+      )}
       {citation.content && (
         <span className="text-muted mt-2 block text-[12.5px] leading-snug">
           {citation.content}

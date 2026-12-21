@@ -16,6 +16,13 @@ class ModelRouter:
             temperature=0.1,
         )
 
+    def for_structured(self) -> ChatOllama:
+        return ChatOllama(
+            base_url=self.settings.ollama_base_url,
+            model=self.settings.chat_model_structured,
+            temperature=0.1,
+        )
+
     def _choose_model(self, question: str, context: str) -> str:
         question_tokens = count_tokens(question, encoding_name=self.settings.token_encoding)
         context_tokens = count_tokens(context, encoding_name=self.settings.token_encoding)

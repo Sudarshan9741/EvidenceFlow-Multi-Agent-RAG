@@ -1,7 +1,18 @@
 from langgraph.graph import END
 
+from rag_engine.agents import graph as graph_module
 from rag_engine.agents.graph import route_after_critique
 from rag_engine.config.settings import Settings
+
+
+def test_build_graph_returns_compiled_graph(monkeypatch) -> None:
+    monkeypatch.setattr(graph_module, "build_retriever", lambda _settings: object())
+    monkeypatch.setattr(graph_module, "ModelRouter", lambda _settings: object())
+
+    graph = graph_module.build_graph(Settings())
+
+    assert callable(graph.ainvoke)
+    assert callable(graph.astream)
 
 
 def _base_state(**overrides):

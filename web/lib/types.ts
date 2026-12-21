@@ -5,6 +5,9 @@ export type QueryStatus = "ok" | "insufficient_evidence";
 
 export interface Citation {
   id: number;
+  document_id?: string;
+  chunk_id?: number | null;
+  chunk_ref?: string;
   source: string;
   page: number | null;
   score: number | null;
@@ -18,6 +21,20 @@ export interface ClaimGrounding {
   valid_indices: number[];
   support_score: number;
   is_grounded: boolean;
+}
+
+export interface AnswerValidation {
+  required: boolean;
+  valid: boolean;
+  intent: string;
+  method?: string;
+  reason?: string;
+  expected_items?: string[];
+  returned_items?: string[];
+  missing_items?: string[];
+  extra_items?: string[];
+  unsupported_items?: string[];
+  prohibited_terms?: string[];
 }
 
 export interface PipelineTraceEntry {
@@ -36,6 +53,7 @@ export interface QueryResponse {
   status: QueryStatus;
   grounded_claim_rate: number;
   claim_grounding: ClaimGrounding[];
+  answer_validation?: AnswerValidation | null;
   pipeline_trace: PipelineTraceEntry[];
   total_duration_ms: number;
   trace_id: string;

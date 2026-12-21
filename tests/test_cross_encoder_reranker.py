@@ -46,11 +46,23 @@ def test_cross_encoder_reorders_by_score_and_truncates() -> None:
 
 
 def test_cross_encoder_preserves_existing_metadata() -> None:
-    docs = [_doc("only doc", source="only.md", rrf_score=0.42)]
+    docs = [
+        _doc(
+            "only doc",
+            source="only.md",
+            rrf_score=0.42,
+            document_id="doc-id",
+            chunk_id=3,
+            chunk_ref="chunk-ref",
+        )
+    ]
     encoder = _StubEncoder({"only doc": 0.7})
     out = rerank_with_cross_encoder("Q", docs, top_k=5, model_name="m", encoder=encoder)
     assert out[0].metadata["source"] == "only.md"
     assert out[0].metadata["rrf_score"] == 0.42
+    assert out[0].metadata["document_id"] == "doc-id"
+    assert out[0].metadata["chunk_id"] == 3
+    assert out[0].metadata["chunk_ref"] == "chunk-ref"
     assert out[0].metadata["rerank_score"] == 0.7
 
 

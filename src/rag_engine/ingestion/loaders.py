@@ -8,14 +8,29 @@ from langchain_community.document_loaders import (
 )
 from langchain_core.documents import Document
 
+from rag_engine.ingestion.identifiers import stable_document_id
+
 
 def load_documents(source: Path) -> list[Document]:
     files = [source] if source.is_file() else [path for path in source.rglob("*") if path.is_file()]
     documents: list[Document] = []
+    root = source if source.is_dir() else source.parent
     for file_path in files:
         if file_path.name.startswith("."):
             continue
-        documents.extend(_load_file(file_path))
+        source_label = file_path.relative_to(root).as_posix()
+        document_id = stable_document_id(source_label)
+        for document in _load_file(file_path):
+            documents.append(
+                Document(
+                    page_content=document.page_content,
+                    metadata={
+                        **document.metadata,
+                        "source": source_label,
+                        "document_id": document_id,
+                    },
+                )
+            )
     return documents
 
 

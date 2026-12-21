@@ -1,11 +1,14 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from langchain_core.documents import Document
+
 from rag_engine.chunking.semantic import chunk_documents_with_settings
 from rag_engine.config.settings import Settings
-from rag_engine.ingestion.dedup import dedupe_chunks
+from rag_engine.ingestion.dedup import chunk_hash, dedupe_chunks
+from rag_engine.ingestion.identifiers import stable_chunk_ref, stable_document_id
 from rag_engine.ingestion.loaders import load_documents
-from rag_engine.retrieval.bm25_store import build_bm25_index
+from rag_engine.retrieval.bm25_store import build_bm25_index, load_bm25_index
 from rag_engine.vectorstore.qdrant_store import existing_content_hashes, index_documents
 
 
@@ -57,9 +60,32 @@ def ingest_path(source: Path, settings: Settings) -> IngestReport:
             cross_run_duplicates_removed=cross_run_removed,
         )
 
+    identified_chunks: list[Document] = []
+    for chunk in chunks:
+        metadata = dict(chunk.metadata)
+        source = str(metadata.get("source", "unknown"))
+        document_id = metadata.get("document_id")
+        if not isinstance(document_id, str) or not document_id:
+            document_id = stable_document_id(source)
+        digest = metadata.get("content_hash")
+        if not isinstance(digest, str) or not digest:
+            digest = chunk_hash(chunk.page_content)
+        metadata.update(
+            document_id=document_id,
+            content_hash=digest,
+            chunk_ref=stable_chunk_ref(document_id, digest),
+        )
+        identified_chunks.append(
+            Document(page_content=chunk.page_content, metadata=metadata)
+        )
+    chunks = identified_chunks
+
     index_documents(chunks, settings)
     if settings.retrieval_mode == "hybrid":
-        build_bm25_index(chunks, Path(settings.bm25_index_path))
+        index_path = Path(settings.bm25_index_path)
+        previous = load_bm25_index(index_path)
+        existing_documents = previous.documents if previous is not None else []
+        build_bm25_index([*existing_documents, *chunks], index_path)
     return IngestReport(
         indexed=len(chunks),
         duplicates_removed=duplicates_removed,

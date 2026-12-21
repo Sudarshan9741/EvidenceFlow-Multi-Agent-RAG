@@ -38,6 +38,35 @@ def test_bm25_round_trip_persists_and_loads(tmp_path: Path) -> None:
     assert hits[0][2].metadata["source"] == "bm25.md"
 
 
+def test_bm25_round_trip_preserves_citation_metadata(tmp_path: Path) -> None:
+    doc = Document(
+        page_content="Dense retrieval and BM25 power hybrid search.",
+        metadata={
+            "source": "resume.pdf",
+            "page": 0,
+            "chunk_id": 3,
+            "document_id": "doc-id",
+            "chunk_ref": "chunk-ref",
+        },
+    )
+    path = tmp_path / "bm25.pkl"
+
+    build_bm25_index(
+        [
+            doc,
+            _doc("Ollama serves local language models.", "ollama.md"),
+            _doc("Qdrant stores dense vector embeddings.", "qdrant.md"),
+            _doc("LangGraph manages stateful agent workflows.", "langgraph.md"),
+        ],
+        path,
+    )
+    loaded = load_bm25_index(path)
+
+    assert loaded is not None
+    hit = loaded.search("dense retrieval", top_k=1)[0][2]
+    assert hit.metadata == doc.metadata
+
+
 def test_load_bm25_index_returns_none_when_missing(tmp_path: Path) -> None:
     assert load_bm25_index(tmp_path / "missing.pkl") is None
 
@@ -63,6 +92,22 @@ def test_rrf_prefers_documents_ranked_high_in_both_lists() -> None:
     assert sources.index("c") == 2
     # Every fused doc carries an rrf_score in metadata.
     assert all("rrf_score" in d.metadata for d in fused)
+
+
+def test_rrf_keeps_chunk_identity_and_does_not_merge_distinct_chunks() -> None:
+    prefix = "same " * 30
+    first = Document(
+        page_content=prefix + "first",
+        metadata={"source": "resume.pdf", "chunk_ref": "chunk-a"},
+    )
+    second = Document(
+        page_content=prefix + "second",
+        metadata={"source": "resume.pdf", "chunk_ref": "chunk-b"},
+    )
+
+    fused = reciprocal_rank_fusion([[first, second]], rrf_k=60, top_k=2)
+
+    assert [doc.metadata["chunk_ref"] for doc in fused] == ["chunk-a", "chunk-b"]
 
 
 def test_hybrid_retriever_falls_back_to_dense_when_no_bm25(tmp_path: Path) -> None:
