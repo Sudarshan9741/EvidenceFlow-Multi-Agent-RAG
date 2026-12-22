@@ -18,10 +18,10 @@ def _doc(text: str = "x", **metadata: object) -> Document:
 
 
 def test_freshness_decays_with_age() -> None:
-    now = datetime.datetime(2026, 5, 26, tzinfo=datetime.timezone.utc).timestamp()
+    now = datetime.datetime(2026, 5, 26, tzinfo=datetime.UTC).timestamp()
     # Half-life of 365 days: a doc one half-life old should score ~0.5.
     one_half_life_ago = (
-        datetime.datetime(2025, 5, 26, tzinfo=datetime.timezone.utc).timestamp()
+        datetime.datetime(2025, 5, 26, tzinfo=datetime.UTC).timestamp()
     )
     doc = _doc(published_at="2025-05-26T00:00:00+00:00")
     assert abs(freshness_score(doc, half_life_days=365, now=now) - 0.5) < 0.01

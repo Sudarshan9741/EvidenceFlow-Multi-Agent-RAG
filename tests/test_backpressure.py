@@ -18,16 +18,14 @@ from rag_engine.observability.backpressure import (
     ConcurrencyLimiter,
 )
 
-
 # ---------- unit tests ----------
 
 
 @pytest.mark.asyncio
 async def test_limiter_accepts_up_to_limit():
     limiter = ConcurrencyLimiter("t", limit=2)
-    async with limiter.acquire():
-        async with limiter.acquire():
-            assert limiter.snapshot()["in_flight"] == 2
+    async with limiter.acquire(), limiter.acquire():
+        assert limiter.snapshot()["in_flight"] == 2
     assert limiter.snapshot()["in_flight"] == 0
     assert limiter.snapshot()["accepted_total"] == 2
     assert limiter.snapshot()["rejected_total"] == 0

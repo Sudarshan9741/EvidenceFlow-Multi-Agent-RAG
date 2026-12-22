@@ -32,13 +32,13 @@ class FixtureEntry:
 def load_fixture(path: Path) -> dict[str, dict[str, Any]]:
     """Load a fixture file and return a ``{question: output}`` mapping.
 
-    Raises ``ValueError`` on duplicate questions so silent overrides can't
-    hide capture mistakes.
+    Raises ``TypeError`` for an invalid root and ``ValueError`` on duplicate
+    questions so silent overrides can't hide capture mistakes.
     """
     raw = json.loads(path.read_text(encoding="utf-8"))
     entries = raw.get("entries", raw) if isinstance(raw, dict) else raw
     if not isinstance(entries, list):
-        raise ValueError(f"{path}: expected a list of entries, got {type(entries).__name__}")
+        raise TypeError(f"{path}: expected a list of entries, got {type(entries).__name__}")
 
     by_question: dict[str, dict[str, Any]] = {}
     for index, entry in enumerate(entries):

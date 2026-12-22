@@ -171,7 +171,25 @@ def test_stream_emits_error_event_on_graph_failure(client, monkeypatch):
     kinds = [k for k, _ in parsed]
     assert "error" in kinds
     err = next(d for k, d in parsed if k == "error")
-    assert "graph blew up" in err["detail"]
+    assert err["detail"] == "Query failed"
+    assert "graph blew up" not in err["detail"]
+
+
+def test_eval_stream_does_not_expose_exception_details(client, monkeypatch):
+    async def fail_case(_case, _graph):
+        raise RuntimeError("sensitive exception details")
+
+    monkeypatch.setattr(api_main, "_get_graph", lambda: object())
+    monkeypatch.setattr(api_main, "_run_one_case", fail_case)
+
+    with client.stream("POST", "/eval/stream", json={"dataset": "seed", "limit": 1}) as r:
+        assert r.status_code == 200
+        body = "".join(r.iter_text())
+
+    parsed = _parse_sse(body)
+    err = next(data for event, data in parsed if event == "error")
+    assert err["detail"] == "Evaluation case failed"
+    assert "sensitive exception details" not in err["detail"]
 
 
 def test_stream_writes_to_answer_cache_on_success(client, monkeypatch):

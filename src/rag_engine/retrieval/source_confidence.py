@@ -37,11 +37,11 @@ def _to_timestamp(value: object) -> float | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.datetime.fromisoformat(value)
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        parsed = parsed.replace(tzinfo=datetime.UTC)
     return parsed.timestamp()
 
 
@@ -56,7 +56,7 @@ def freshness_score(doc: Document, half_life_days: int, now: float | None = None
     )
     if ts is None:
         return 1.0
-    now_ts = now if now is not None else datetime.datetime.now(datetime.timezone.utc).timestamp()
+    now_ts = now if now is not None else datetime.datetime.now(datetime.UTC).timestamp()
     age_seconds = max(now_ts - ts, 0.0)
     age_days = age_seconds / 86_400.0
     return float(0.5 ** (age_days / max(half_life_days, 1)))
