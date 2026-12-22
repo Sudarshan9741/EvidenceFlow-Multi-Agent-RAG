@@ -38,7 +38,7 @@ def load_fixture(path: Path) -> dict[str, dict[str, Any]]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     entries = raw.get("entries", raw) if isinstance(raw, dict) else raw
     if not isinstance(entries, list):
-        raise ValueError(f"{path}: expected a list of entries, got {type(entries).__name__}")
+        raise TypeError(f"{path}: expected a list of entries, got {type(entries).__name__}")
 
     by_question: dict[str, dict[str, Any]] = {}
     for index, entry in enumerate(entries):

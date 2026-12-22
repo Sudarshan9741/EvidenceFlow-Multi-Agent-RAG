@@ -9,8 +9,9 @@ et al. paper; smaller values weight top ranks more aggressively.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, Protocol
+from typing import Protocol
 
 from langchain_core.documents import Document
 

@@ -45,6 +45,7 @@ def test_harness_defaults_status_to_ok_when_runner_omits_it() -> None:
 def test_eval_ci_passes_with_default_baseline() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "eval_ci.py")],
+        check=False,
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
@@ -62,6 +63,7 @@ def test_eval_ci_passes_with_default_baseline() -> None:
 def test_eval_ci_fails_when_grounding_baseline_is_unachievable() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "eval_ci.py")],
+        check=False,
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
@@ -79,6 +81,7 @@ def test_eval_ci_fails_when_grounding_baseline_is_unachievable() -> None:
 def test_eval_ci_fails_when_status_match_baseline_is_unachievable() -> None:
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "eval_ci.py")],
+        check=False,
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
