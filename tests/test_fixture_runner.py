@@ -74,6 +74,13 @@ def test_load_fixture_rejects_malformed_entries(tmp_path: Path) -> None:
         load_fixture(target)
 
 
+def test_load_fixture_rejects_invalid_root_type(tmp_path: Path) -> None:
+    target = tmp_path / "invalid-root.json"
+    _write(target, {"entries": "not a list"})
+    with pytest.raises(TypeError, match="expected a list of entries"):
+        load_fixture(target)
+
+
 def test_load_fixture_accepts_bare_list_root(tmp_path: Path) -> None:
     """Older fixtures or hand-edited files may omit the 'entries' wrapper."""
     target = tmp_path / "bare.json"

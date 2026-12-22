@@ -53,6 +53,7 @@ def test_eval_ci_passes_with_default_baseline() -> None:
             "EVAL_BASELINE_GROUNDING": "0.0",
             "EVAL_BASELINE_STATUS_MATCH_RATE": "0.0",
         },
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert "OK:   seed.mean_grounding" in result.stdout
@@ -70,6 +71,7 @@ def test_eval_ci_fails_when_grounding_baseline_is_unachievable() -> None:
             "EVAL_BASELINE_GROUNDING": "1.0",
             "EVAL_BASELINE_STATUS_MATCH_RATE": "0.0",
         },
+        check=False,
     )
     # Fixture grounding is ~0.8 on seed, so baseline=1.0 must fail.
     assert result.returncode == 1
@@ -87,6 +89,7 @@ def test_eval_ci_fails_when_status_match_baseline_is_unachievable() -> None:
             "EVAL_BASELINE_GROUNDING": "0.0",
             "EVAL_BASELINE_STATUS_MATCH_RATE": "1.1",
         },
+        check=False,
     )
     # No achievable status_match_rate clears 1.1; both seed + adversarial fail.
     assert result.returncode == 1

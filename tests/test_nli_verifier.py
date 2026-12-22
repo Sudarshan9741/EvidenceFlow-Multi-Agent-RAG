@@ -11,7 +11,7 @@ HuggingFace. The bits worth verifying without the model are:
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from langchain_core.documents import Document
 
