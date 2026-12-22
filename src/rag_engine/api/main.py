@@ -435,13 +435,17 @@ async def eval_stream(
         for index, case in enumerate(cases):
             try:
                 result = await _run_one_case(case, graph)
-            except Exception as exc:  # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 # Surface the failure but keep going — one bad case shouldn't
                 # tank the whole run. The aggregate will reflect only the
                 # cases that successfully produced a result.
                 yield _sse(
                     "error",
-                    {"index": index, "case_id": case.id, "detail": str(exc)},
+                    {
+                        "index": index,
+                        "case_id": case.id,
+                        "detail": "Evaluation case failed",
+                    },
                 )
                 continue
             results.append(result)
@@ -751,7 +755,7 @@ async def query_stream(
                     error=str(exc),
                     level=logging.ERROR,
                 )
-                yield _sse("error", {"detail": str(exc)})
+                yield _sse("error", {"detail": "Query failed"})
                 return
 
             if final_state is None:
