@@ -171,7 +171,28 @@ def test_stream_emits_error_event_on_graph_failure(client, monkeypatch):
     kinds = [k for k, _ in parsed]
     assert "error" in kinds
     err = next(d for k, d in parsed if k == "error")
-    assert "graph blew up" in err["detail"]
+    assert err["detail"] == "Query processing failed"
+    assert "graph blew up" not in body
+
+
+def test_eval_stream_sanitizes_case_errors(client, monkeypatch, tmp_path):
+    cases_path = tmp_path / "cases.jsonl"
+    cases_path.write_text('{"id":"case","question":"question"}\n', encoding="utf-8")
+    monkeypatch.setitem(api_main._EVAL_DATASETS, "seed", cases_path)
+    monkeypatch.setattr(api_main, "_get_graph", lambda: object())
+
+    async def fail_case(_case, _graph):
+        raise RuntimeError("private backend detail")
+
+    monkeypatch.setattr(api_main, "_run_one_case", fail_case)
+    with client.stream("POST", "/eval/stream", json={"dataset": "seed"}) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    parsed = _parse_sse(body)
+    error = next(data for event, data in parsed if event == "error")
+    assert error["detail"] == "Evaluation case failed"
+    assert "private backend detail" not in body
 
 
 def test_stream_writes_to_answer_cache_on_success(client, monkeypatch):
