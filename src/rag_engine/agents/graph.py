@@ -1,8 +1,8 @@
 import re
 from typing import Any
 
-from langchain_core.exceptions import OutputParserException
 from langchain_core.documents import Document
+from langchain_core.exceptions import OutputParserException
 from langgraph.graph import END, StateGraph
 from pydantic import ValidationError
 
@@ -53,7 +53,7 @@ def _stream_writer():
         from langgraph.config import get_stream_writer
 
         return get_stream_writer()
-    except Exception:
+    except RuntimeError:
         return lambda _payload: None
 
 
